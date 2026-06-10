@@ -1,0 +1,1 @@
+# LootRadar package initialization
