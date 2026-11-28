@@ -1,6 +1,10 @@
+# Copyright (C) 2026 isostra (Meguustudio)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 import sys
 import os
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QThreadPool, QSettings, QSize
+import json
+from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QThreadPool, QSettings, QSize, QFileSystemWatcher
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QGridLayout, QScrollArea,
     QCheckBox, QPushButton, QLabel, QFrame, QProgressBar, QStackedWidget,
@@ -8,7 +12,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtGui import QFont, QIcon, QPixmap
 
-from lootradar_app.style import GLOBAL_QSS
+from lootradar_app.style import GLOBAL_QSS, create_gear_icon
 from lootradar_app.workers import FetchDataWorker, NetworkCheckWorker
 from lootradar_app.ui.card import GiveawayCard, GridContentWidget
 
@@ -45,7 +49,7 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Settings")
-        self.resize(320, 180)
+        self.resize(340, 225)
         self.setStyleSheet(GLOBAL_QSS)
 
         self.settings = QSettings("LootRadar", "LootRadarApp")
@@ -94,6 +98,16 @@ class SettingsDialog(QDialog):
         btn_layout.addWidget(save_btn)
 
         layout.addLayout(btn_layout)
+
+        # Attribution & License Footer
+        footer_label = QLabel(
+            'GPL-3.0 © 2026 isostra (Meguustudio) · '
+            'Data powered by <a href="https://www.gamerpower.com/" style="color:#3b82f6;">GamerPower</a>'
+        )
+        footer_label.setOpenExternalLinks(True)
+        footer_label.setWordWrap(True)
+        footer_label.setStyleSheet("color: #64748b; font-size: 10px; margin-top: 4px;")
+        layout.addWidget(footer_label)
 
     def save_settings(self):
         autorun = self.autorun_cb.isChecked()
@@ -185,7 +199,6 @@ class MainWindow(QMainWindow):
         # Resolve asset paths (parent of ui/ is lootradar_app/)
         self.base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.logo_path = os.path.join(self.base_dir, "assets", "icons", "logo.png")
-        self.gear_path = os.path.join(self.base_dir, "assets", "icons", "gear-solid.png")
 
         # Set Window Icon
         if os.path.exists(self.logo_path):
@@ -215,6 +228,10 @@ class MainWindow(QMainWindow):
         # Initial checks
         self.check_network()
         self.fetch_data()
+
+        # Initialize optional developer trigger file watcher only when explicitly enabled
+        if os.environ.get("LOOTRADAR_DEV_TRIGGER") == "1":
+            self.setup_trigger_watcher()
 
     def setup_ui(self):
         central_widget = QWidget()
@@ -353,14 +370,13 @@ class MainWindow(QMainWindow):
         bottom_row = QHBoxLayout()
         bottom_row.setSpacing(5)
 
-        # Settings Button (Styled with gear icon image)
+        # Settings Button (Programmatically rendered original gear icon)
         self.settings_btn = QPushButton()
         self.settings_btn.setObjectName("settings_btn")
         self.settings_btn.setFixedWidth(32)
         self.settings_btn.setFixedHeight(32)
-        if os.path.exists(self.gear_path):
-            self.settings_btn.setIcon(QIcon(self.gear_path))
-            self.settings_btn.setIconSize(QSize(16, 16))
+        self.settings_btn.setIcon(create_gear_icon(32, "#e2e8f0"))
+        self.settings_btn.setIconSize(QSize(16, 16))
         self.settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.settings_btn.setToolTip("Settings")
         self.settings_btn.setStyleSheet("""
@@ -498,16 +514,20 @@ class MainWindow(QMainWindow):
         self.bg_worker.start()
 
     def on_bg_fetch_finished(self, data, error):
+        print(f"[BG Check] Fetch completed. Data count: {len(data)}, Error: '{error}'")
         if error:
+            print(f"[BG Check] Error fetching: {error}")
             self.set_online_status(False)
             return  # Fail silently in the background
             
         self.set_online_status(True)
         if not self.all_items:
+            print("[BG Check] self.all_items is empty, skipping comparison.")
             return
             
         current_ids = {item.get("id") for item in self.all_items}
         new_items = [item for item in data if item.get("id") not in current_ids]
+        print(f"[BG Check] Current IDs count: {len(current_ids)}, New items detected: {len(new_items)}")
         
         if new_items:
             # New giveaways detected! Shoot system tray balloon alert.
@@ -518,11 +538,14 @@ class MainWindow(QMainWindow):
                 title = f"{len(new_items)} New Giveaways Spotted!"
                 message = f"New free games: {', '.join(x.get('title') for x in new_items[:2])}..."
                 
+            print(f"[BG Check] Firing tray notification. Title: '{title}', Message: '{message}'")
             self.tray_icon.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 6000)
             
             # Merge and update UI list
             self.all_items = data
             self.apply_filters()
+        else:
+            print("[BG Check] No new items detected.")
 
     def apply_filters(self):
         """Filters the items based on search, platform check boxes, and category checkboxes."""
@@ -728,3 +751,105 @@ class MainWindow(QMainWindow):
         else:
             self.settings.setValue("geometry", self.saveGeometry()) # Save window geometry on true exit
             self.exit_application()
+
+    def setup_trigger_watcher(self):
+        """Initializes file-based trigger commands for simulating new giveaway notifications."""
+        if getattr(sys, 'frozen', False):
+            # When running as a packaged app, check inside _internal/trigger first, then fallback to root
+            exec_dir = os.path.dirname(sys.executable)
+            internal_trigger = os.path.join(exec_dir, "_internal", "trigger")
+            if os.path.exists(internal_trigger):
+                trigger_dir = internal_trigger
+            else:
+                trigger_dir = os.path.join(exec_dir, "trigger")
+        else:
+            # When running in development, it's relative to the package location
+            root_dir = os.path.dirname(self.base_dir)
+            trigger_dir = os.path.join(root_dir, "trigger")
+            
+        if not os.path.exists(trigger_dir):
+            try:
+                os.makedirs(trigger_dir)
+            except Exception as e:
+                print(f"Error creating trigger directory: {e}")
+                return
+
+        self.command_file = os.path.join(trigger_dir, "command.json")
+        self.state_file = os.path.join(trigger_dir, "state.json")
+
+        # Clean up any leftover command files from previous sessions
+        if os.path.exists(self.command_file):
+            try:
+                os.remove(self.command_file)
+            except Exception:
+                pass
+
+        self.trigger_watcher = QFileSystemWatcher(self)
+        self.trigger_watcher.addPath(trigger_dir)
+        self.trigger_watcher.directoryChanged.connect(self.on_trigger_directory_changed)
+
+    def on_trigger_directory_changed(self, path):
+        """Callback invoked when files are modified/created inside the trigger directory."""
+        if os.path.exists(self.command_file):
+            # A short delay to ensure the file is completely written (helps on some filesystems)
+            QTimer.singleShot(100, self.process_trigger_command)
+
+    def process_trigger_command(self):
+        if not os.path.exists(self.command_file):
+            return
+        try:
+            with open(self.command_file, "r") as f:
+                data = json.load(f)
+            
+            # Immediately remove the command file to prevent infinite loops / multiple triggers
+            try:
+                os.remove(self.command_file)
+            except Exception:
+                pass
+            
+            action = data.get("action")
+            if action == "take":
+                self.trigger_take()
+            elif action == "give":
+                self.trigger_give()
+        except Exception as e:
+            print(f"Error reading or executing trigger command: {e}")
+
+    def trigger_take(self):
+        """Simulates removing the newest giveaway from current list."""
+        if not self.all_items:
+            print("Trigger Take: No items available to take.")
+            return
+
+        # Find newest item (highest id)
+        newest_item = max(self.all_items, key=lambda x: x.get("id", 0))
+        
+        # Remove it from self.all_items
+        self.all_items = [item for item in self.all_items if item.get("id") != newest_item.get("id")]
+        
+        # Write state to state.json for the trigger UI
+        try:
+            with open(self.state_file, "w") as f:
+                json.dump({
+                    "taken": True,
+                    "item": newest_item
+                }, f, indent=4)
+        except Exception as e:
+            print(f"Error writing trigger state: {e}")
+            
+        print(f"Trigger Take: Hidden giveaway '{newest_item.get('title')}' (ID: {newest_item.get('id')})")
+        self.apply_filters()
+
+    def trigger_give(self):
+        """Simulates adding the newest giveaway back by calling background fetch."""
+        print("Trigger Give: Running background fetch to restore hidden giveaway...")
+        
+        # Delete state.json file (or write taken: False)
+        if os.path.exists(self.state_file):
+            try:
+                os.remove(self.state_file)
+            except Exception:
+                pass
+                
+        # Force run the background fetch check immediately
+        self.fetch_data_background()

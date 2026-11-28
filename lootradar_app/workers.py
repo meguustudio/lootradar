@@ -1,3 +1,6 @@
+# Copyright (C) 2026 isostra (Meguustudio)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 import socket
 import requests
 from PyQt6.QtCore import QThread, pyqtSignal, QRunnable, QObject

@@ -1,5 +1,9 @@
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QPixmap, QColor, QPainter, QFont, QIcon
+# Copyright (C) 2026 isostra (Meguustudio)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+import math
+from PyQt6.QtCore import Qt, QPointF
+from PyQt6.QtGui import QPixmap, QColor, QPainter, QPainterPath, QFont, QIcon
 
 # Global QSS Stylesheet for modern, premium appearance
 GLOBAL_QSS = """
@@ -277,4 +281,52 @@ def create_tray_icon_image():
     painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "LR")
     painter.end()
     
+    return QIcon(pixmap)
+
+
+def create_gear_icon(size=32, color="#e2e8f0"):
+    """Generates an original vector gear icon programmatically using QPainter."""
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+    cx = size / 2.0
+    cy = size / 2.0
+    outer_r = size * 0.44
+    inner_r = size * 0.32
+    hole_r = size * 0.14
+    teeth = 8
+
+    gear_path = QPainterPath()
+    gear_path.setFillRule(Qt.FillRule.OddEvenFill)
+
+    points = []
+    step = (2.0 * math.pi) / teeth
+    for i in range(teeth):
+        base = i * step
+        # Trapezoidal tooth profile with smooth spacing
+        angles_radii = [
+            (base + step * 0.08, inner_r),
+            (base + step * 0.22, outer_r),
+            (base + step * 0.48, outer_r),
+            (base + step * 0.62, inner_r),
+        ]
+        for angle, radius in angles_radii:
+            points.append(QPointF(cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
+
+    gear_path.moveTo(points[0])
+    for pt in points[1:]:
+        gear_path.lineTo(pt)
+    gear_path.closeSubpath()
+
+    # Cut out center circle
+    gear_path.addEllipse(QPointF(cx, cy), hole_r, hole_r)
+
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+    painter.drawPath(gear_path)
+    painter.end()
+
     return QIcon(pixmap)

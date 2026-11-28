@@ -1,3 +1,6 @@
+# Copyright (C) 2026 isostra (Meguustudio)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 import sys
 import os
 from PyQt6.QtWidgets import QApplication
@@ -6,6 +9,15 @@ from lootradar_app.managers import ImageManager
 from lootradar_app.ui.main_window import MainWindow
 
 def main():
+    # Set unique AppUserModelID for Windows toast notifications
+    if sys.platform == "win32":
+        import ctypes
+        try:
+            my_app_id = "Meguustudio.LootRadar.App.1.0"
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(my_app_id)
+        except Exception as e:
+            print(f"Failed to set AppUserModelID: {e}")
+
     app = QApplication(sys.argv)
     
     # Resolve assets paths
